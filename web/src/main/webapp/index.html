@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#000000">
+    <title>Shattered Pixel Dungeon</title>
+    <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="preload" href="favicon.png" as="image">
+    <link rel="preload" href="assets/core-pack.bin" as="fetch" crossorigin>
+    <link rel="preload" href="assets/lang/en.bin" as="fetch" crossorigin>
+    <style>
+        :root {
+            --p: 3px;
+        }
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        html, body {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: #000;
+            color: #d8dcd3;
+            font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas {
+            display: block;
+            width: 100vw;
+            height: 100dvh;
+            border: none;
+            outline: none;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+        #loading-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #000;
+            transition: opacity 0.2s linear;
+        }
+        #loading-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+        .loader-box {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 24px;
+        }
+        /* Original chest emblem framed on crisp 3px pixel grid */
+        .emblem-wrap {
+            position: relative;
+            padding: 9px;
+            background: #1b1d19;
+            /* Pixel-notched stone frame matching chrome.png */
+            box-shadow:
+                0 calc(var(--p) * -1) 0 0 #6c7366,
+                0 var(--p) 0 0 #3f443b,
+                calc(var(--p) * -1) 0 0 0 #585e53,
+                var(--p) 0 0 0 #4a4f46,
+                inset 0 var(--p) 0 0 #10120f,
+                inset 0 calc(var(--p) * -1) 0 0 #2b2e28,
+                inset var(--p) 0 0 0 #141612,
+                inset calc(var(--p) * -1) 0 0 0 #262923;
+        }
+        .emblem {
+            width: 64px;
+            height: 64px;
+            display: block;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+        /* Pixel-notched segmented dungeon progress bar (16 discrete pixel blocks) */
+        .bar-frame {
+            width: 150px;
+            height: 15px;
+            padding: var(--p);
+            background: #141612;
+            box-shadow:
+                0 calc(var(--p) * -1) 0 0 #6c7366,
+                0 var(--p) 0 0 #3f443b,
+                calc(var(--p) * -1) 0 0 0 #585e53,
+                var(--p) 0 0 0 #4a4f46,
+                inset 0 var(--p) 0 0 #0c0d0b;
+        }
+        .bar-track {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            background: repeating-linear-gradient(
+                90deg,
+                #20231d 0,
+                #20231d 6px,
+                #141612 6px,
+                #141612 9px
+            );
+            overflow: hidden;
+        }
+        .bar-fill {
+            width: 12.5%;
+            height: 100%;
+            /* 3-tone pixel-art emerald blocks with 3px dark gaps */
+            background:
+                repeating-linear-gradient(
+                    90deg,
+                    transparent 0,
+                    transparent 6px,
+                    #141612 6px,
+                    #141612 9px
+                ),
+                linear-gradient(
+                    180deg,
+                    #66bd55 0,
+                    #66bd55 3px,
+                    #3b8c38 3px,
+                    #3b8c38 6px,
+                    #245c27 6px,
+                    #245c27 9px
+                );
+            transition: width 0.14s steps(8, end);
+        }
+        .bar-fill.err {
+            background:
+                repeating-linear-gradient(
+                    90deg,
+                    transparent 0,
+                    transparent 6px,
+                    #141612 6px,
+                    #141612 9px
+                ),
+                linear-gradient(
+                    180deg,
+                    #d96666 0,
+                    #d96666 3px,
+                    #a63838 3px,
+                    #a63838 6px,
+                    #6e2020 6px,
+                    #6e2020 9px
+                );
+        }
+        .retry-btn {
+            display: none;
+            width: 36px;
+            height: 36px;
+            padding: 0;
+            background: #3d413a;
+            border: none;
+            color: #e2e5de;
+            font-size: 18px;
+            line-height: 36px;
+            text-align: center;
+            cursor: pointer;
+            box-shadow:
+                0 calc(var(--p) * -1) 0 0 #767d70,
+                0 var(--p) 0 0 #262924,
+                calc(var(--p) * -1) 0 0 0 #5f655a,
+                var(--p) 0 0 0 #333730;
+        }
+        .retry-btn:active {
+            background: #2b2e29;
+        }
+    </style>
+</head>
+<body oncontextmenu="return false">
+    <div id="loading-overlay">
+        <div class="loader-box">
+            <div class="emblem-wrap">
+                <img class="emblem" src="favicon.png" alt="" width="64" height="64">
+            </div>
+            <div class="bar-frame">
+                <div class="bar-track">
+                    <div class="bar-fill" id="loading-bar"></div>
+                </div>
+            </div>
+            <button class="retry-btn" id="retry-btn" type="button" aria-label="Retry" onclick="location.reload()">&#x21BB;</button>
+        </div>
+    </div>
+    <canvas id="canvas" tabindex="0"></canvas>
+    <script src="cloud-sync.js" charset="utf-8"></script>
+
+    <script>
+        (function () {
+            const overlay = document.getElementById('loading-overlay');
+            const bar = document.getElementById('loading-bar');
+            const retryBtn = document.getElementById('retry-btn');
+
+            let currentPct = 12.5;
+
+            function setBarPct(pct) {
+                // Snap cleanly to 16 discrete pixel blocks (6.25% each)
+                const stepped = Math.min(100, Math.max(12.5, Math.round(pct / 6.25) * 6.25));
+                if (stepped > currentPct) {
+                    currentPct = stepped;
+                    bar.style.width = currentPct + '%';
+                }
+            }
+
+            window.__shpdLoading = {
+                progress: function (pct) {
+                    setBarPct(pct);
+                },
+                hide: function () {
+                    bar.style.width = '100%';
+                    overlay.classList.add('hidden');
+                    setTimeout(function () {
+                        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                    }, 240);
+                },
+                error: function (msg) {
+                    console.error('SPD Web boot error:', msg);
+                    bar.classList.add('err');
+                    bar.style.width = '100%';
+                    retryBtn.style.display = 'block';
+                }
+            };
+
+            if ('serviceWorker' in navigator) {
+                window.addEventListener('load', function () {
+                    navigator.serviceWorker.register('sw.js').catch(function () {});
+                });
+            }
+
+            function supportsWasmGC() {
+                try {
+                    if (typeof WebAssembly !== 'object' || typeof WebAssembly.validate !== 'function') return false;
+                    var bytes = new Uint8Array([
+                        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+                        0x01, 0x03, 0x01, 0x5f, 0x00
+                    ]);
+                    return WebAssembly.validate(bytes);
+                } catch (e) {
+                    return false;
+                }
+            }
+
+            function loadScript(src) {
+                return new Promise(function (resolve, reject) {
+                    var s = document.createElement('script');
+                    s.src = src;
+                    s.charset = 'utf-8';
+                    s.onload = resolve;
+                    s.onerror = function () { reject(new Error('Failed to load ' + src)); };
+                    document.body.appendChild(s);
+                });
+            }
+
+            async function fileExists(url) {
+                try {
+                    var r = await fetch(url, { method: 'HEAD' });
+                    return r.ok;
+                } catch (e) {
+                    return false;
+                }
+            }
+
+            async function boot() {
+                if (window.__shpdCloud && typeof window.__shpdCloud.beforeBoot === 'function') {
+                    try { await window.__shpdCloud.beforeBoot(); } catch (e) {}
+                }
+
+                var params = new URLSearchParams(window.location.search);
+                var forceJs = params.get('runtime') === 'js';
+                var forceWasm = params.get('runtime') === 'wasm';
+
+                if (!forceJs && (forceWasm || supportsWasmGC())) {
+                    var runtimeScript = null;
+                    if (await fileExists('app.wasm')) {
+                        if (await fileExists('app.wasm-runtime.js')) runtimeScript = 'app.wasm-runtime.js';
+                        else if (await fileExists('wasm-gc-runtime.min.js')) runtimeScript = 'wasm-gc-runtime.min.js';
+                    }
+                    if (runtimeScript) {
+                        try {
+                            window.__shpdLoading.progress(25);
+                            await loadScript(runtimeScript);
+                            window.__shpdLoading.progress(37.5);
+                            var teavm = await TeaVM.wasmGC.load('app.wasm');
+                            teavm.exports.main([]);
+                            return;
+                        } catch (err) {
+                            console.warn('WasmGC boot failed, falling back to JS:', err);
+                        }
+                    }
+                }
+
+                try {
+                    window.__shpdLoading.progress(25);
+                    await loadScript('app.js');
+                    window.__shpdLoading.progress(37.5);
+                    main();
+                } catch (err) {
+                    window.__shpdLoading.error(err && err.message ? err.message : String(err));
+                }
+            }
+
+            window.addEventListener('load', boot);
+        })();
+    </script>
+</body>
+</html>
