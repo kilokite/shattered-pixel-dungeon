@@ -289,7 +289,7 @@ public class TitleScene extends PixelScene {
 		};
 		add(fadeResetter);
 
-		if (DeviceCompat.isDesktop()) {
+		if (DeviceCompat.isDesktop() && !DeviceCompat.isWeb()) {
 			btnExit = new ExitButton();
 			btnExit.setPos( w - btnExit.width(), 0 );
 			add( btnExit );

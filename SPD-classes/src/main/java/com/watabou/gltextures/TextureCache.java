@@ -120,7 +120,11 @@ public class TextureCache {
 			
 		} else {
 
-			SmartTexture tx = new SmartTexture( getBitmap( src ) );
+			Pixmap bmp = getBitmap( src );
+			if (bmp == null) {
+				bmp = new Pixmap( 1, 1, Pixmap.Format.RGBA8888 );
+			}
+			SmartTexture tx = new SmartTexture( bmp );
 			all.put( src, tx );
 			return tx;
 		}

@@ -1123,24 +1123,30 @@ public class WndSettings extends WndTabbed {
 					@Override
 					protected void onClick() {
 						super.onClick();
-						Messages.setup(langs.get(langIndex));
-						ShatteredPixelDungeon.seamlessResetScene(new Game.SceneChangeCallback() {
+						final Languages chosen = langs.get(langIndex);
+						Game.platform.prepareLanguage(chosen.code(), new Runnable() {
 							@Override
-							public void beforeCreate() {
-								SPDSettings.language(langs.get(langIndex));
-								GameLog.wipe();
-								Game.platform.resetGenerators();
-							}
-							@Override
-							public void afterCreate() {
-								if (langs.get(langIndex) == Languages.ARABIC){
-									ShatteredPixelDungeon.runOnRenderThread(new Callback() {
-										@Override
-										public void call() {
-											ShatteredPixelDungeon.scene().addToFront(new WndArabicWarn());
+							public void run() {
+								Messages.setup(chosen);
+								ShatteredPixelDungeon.seamlessResetScene(new Game.SceneChangeCallback() {
+									@Override
+									public void beforeCreate() {
+										SPDSettings.language(chosen);
+										GameLog.wipe();
+										Game.platform.resetGenerators();
+									}
+									@Override
+									public void afterCreate() {
+										if (chosen == Languages.ARABIC){
+											ShatteredPixelDungeon.runOnRenderThread(new Callback() {
+												@Override
+												public void call() {
+													ShatteredPixelDungeon.scene().addToFront(new WndArabicWarn());
+												}
+											});
 										}
-									});
-								}
+									}
+								});
 							}
 						});
 					}

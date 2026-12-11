@@ -198,17 +198,25 @@ public class Messages {
 	public static String titleCase( String str ){
 		//English capitalizes every word except for a few exceptions
 		if (lang == Languages.ENGLISH){
-			String result = "";
-			//split by any unicode space character
-			for (String word : str.split("(?<=\\p{Zs})")){
-				if (noCaps.contains(word.trim().toLowerCase(Locale.ENGLISH).replaceAll(":|[0-9]", ""))){
-					result += word;
-				} else {
-					result += capitalize(word);
+			StringBuilder result = new StringBuilder(str.length());
+			//split by any unicode space character (zero-regex for TeaVM/WasmGC compatibility)
+			int start = 0;
+			int len = str.length();
+			for (int i = 0; i < len; i++) {
+				char ch = str.charAt(i);
+				boolean isSpace = ch == ' ' || ch == '\u00A0' || ch == '\u3000' || Character.isSpaceChar(ch);
+				if (isSpace || i == len - 1) {
+					String word = str.substring(start, i + 1);
+					if (noCaps.contains(word.trim().toLowerCase(Locale.ENGLISH).replaceAll(":|[0-9]", ""))){
+						result.append(word);
+					} else {
+						result.append(capitalize(word));
+					}
+					start = i + 1;
 				}
 			}
 			//first character is always capitalized.
-			return capitalize(result);
+			return capitalize(result.toString());
 		}
 
 		//Otherwise, use sentence case

@@ -797,20 +797,27 @@ public class GameScene extends PixelScene {
 	}
 	
 	public static void endActorThread(){
+		if (Game.platform.isSingleThreaded()) {
+			Actor.keepActorThreadAlive = false;
+			return;
+		}
 		if (actorThread != null && actorThread.isAlive()){
 			Actor.keepActorThreadAlive = false;
-			actorThread.interrupt();
+			Game.platform.interruptThread(actorThread);
 		}
 	}
 
 	public boolean waitForActorThread(int msToWait, boolean interrupt){
+		if (Game.platform.isSingleThreaded()) {
+			return true;
+		}
 		if (actorThread == null || !actorThread.isAlive()) {
 			return true;
 		}
 		synchronized (actorThread) {
-			if (interrupt) actorThread.interrupt();
+			if (interrupt) Game.platform.interruptThread(actorThread);
 			try {
-				actorThread.wait(msToWait);
+				Game.platform.waitOnMonitor(actorThread, msToWait);
 			} catch (InterruptedException e) {
 				ShatteredPixelDungeon.reportException(e);
 			}
@@ -876,27 +883,25 @@ public class GameScene extends PixelScene {
 		}
 
 		if (!Actor.processing() && Dungeon.hero.isAlive()) {
-			if (actorThread == null || !actorThread.isAlive()) {
+			if (Game.platform.isSingleThreaded()) {
+				if (notifyDelay <= 0f) {
+					notifyDelay = Math.max(0f, notifyDelay + 1/60f);
+					Actor.processSingleThreaded(8);
+				}
+			} else if (actorThread == null || !actorThread.isAlive()) {
 				
-				actorThread = new Thread() {
+				Game.platform.setCurrentThreadName("SHPD Render Thread");
+				Actor.keepActorThreadAlive = true;
+				actorThread = Game.platform.startThread("SHPD Actor Thread", new Runnable() {
 					@Override
 					public void run() {
 						Actor.process();
 					}
-				};
-
-				//if cpu cores are limited, game should prefer drawing the current frame
-				if (Runtime.getRuntime().availableProcessors() == 1) {
-					actorThread.setPriority(Thread.NORM_PRIORITY - 1);
-				}
-				actorThread.setName("SHPD Actor Thread");
-				Thread.currentThread().setName("SHPD Render Thread");
-				Actor.keepActorThreadAlive = true;
-				actorThread.start();
+				}, true);
 			} else if (notifyDelay <= 0f) {
 				notifyDelay += 1/60f;
 				synchronized (actorThread) {
-					actorThread.notify();
+					Game.platform.notifyMonitor(actorThread);
 				}
 			}
 		}

@@ -44,6 +44,11 @@ public class NoosaScript extends Script {
 	public Attribute aUV;
 	
 	private Camera lastCamera;
+
+	// Scratch VBO/IBO for WebGL-safe rendering of dynamic FloatBuffer/ShortBuffer draws
+	// (WebGL forbids client-side vertex/index pointers).
+	private int scratchVBO = -1;
+	private int scratchIBO = -1;
 	
 	public NoosaScript() {
 
@@ -62,6 +67,33 @@ public class NoosaScript extends Script {
 		Quad.bindIndices();
 		
 	}
+
+	private int ensureScratchVBO() {
+		if (scratchVBO == -1) {
+			scratchVBO = Gdx.gl.glGenBuffer();
+		}
+		return scratchVBO;
+	}
+
+	private int ensureScratchIBO() {
+		if (scratchIBO == -1) {
+			scratchIBO = Gdx.gl.glGenBuffer();
+		}
+		return scratchIBO;
+	}
+
+	@Override
+	public void delete() {
+		if (scratchVBO != -1) {
+			Gdx.gl.glDeleteBuffer(scratchVBO);
+			scratchVBO = -1;
+		}
+		if (scratchIBO != -1) {
+			Gdx.gl.glDeleteBuffer(scratchIBO);
+			scratchIBO = -1;
+		}
+		super.delete();
+	}
 	
 	@Override
 	public void use() {
@@ -74,25 +106,35 @@ public class NoosaScript extends Script {
 	}
 
 	public void drawElements( FloatBuffer vertices, ShortBuffer indices, int size ) {
+		if (size <= 0) {
+			return;
+		}
 
 		((Buffer)vertices).position( 0 );
-		aXY.vertexPointer( 2, 4, vertices );
+		int vbo = ensureScratchVBO();
+		Gdx.gl.glBindBuffer( Gdx.gl.GL_ARRAY_BUFFER, vbo );
+		Gdx.gl.glBufferData( Gdx.gl.GL_ARRAY_BUFFER, vertices.limit() * 4, vertices, Gdx.gl.GL_STREAM_DRAW );
+		aXY.vertexBuffer( 2, 4, 0 );
+		aUV.vertexBuffer( 2, 4, 2 );
+		Gdx.gl.glBindBuffer( Gdx.gl.GL_ARRAY_BUFFER, 0 );
 
-		((Buffer)vertices).position( 2 );
-		aUV.vertexPointer( 2, 4, vertices );
-
-		Quad.releaseIndices();
-		Gdx.gl20.glDrawElements( Gdx.gl20.GL_TRIANGLES, size, Gdx.gl20.GL_UNSIGNED_SHORT, indices );
+		((Buffer)indices).position( 0 );
+		int ibo = ensureScratchIBO();
+		Gdx.gl.glBindBuffer( Gdx.gl.GL_ELEMENT_ARRAY_BUFFER, ibo );
+		Gdx.gl.glBufferData( Gdx.gl.GL_ELEMENT_ARRAY_BUFFER, size * 2, indices, Gdx.gl.GL_STREAM_DRAW );
+		Gdx.gl20.glDrawElements( Gdx.gl20.GL_TRIANGLES, size, Gdx.gl20.GL_UNSIGNED_SHORT, 0 );
 		Quad.bindIndices();
 	}
 
 	public void drawQuad( FloatBuffer vertices ) {
 
 		((Buffer)vertices).position( 0 );
-		aXY.vertexPointer( 2, 4, vertices );
-
-		((Buffer)vertices).position( 2 );
-		aUV.vertexPointer( 2, 4, vertices );
+		int vbo = ensureScratchVBO();
+		Gdx.gl.glBindBuffer( Gdx.gl.GL_ARRAY_BUFFER, vbo );
+		Gdx.gl.glBufferData( Gdx.gl.GL_ARRAY_BUFFER, 16 * 4, vertices, Gdx.gl.GL_STREAM_DRAW );
+		aXY.vertexBuffer( 2, 4, 0 );
+		aUV.vertexBuffer( 2, 4, 2 );
+		Gdx.gl.glBindBuffer( Gdx.gl.GL_ARRAY_BUFFER, 0 );
 		
 		Gdx.gl20.glDrawElements( Gdx.gl20.GL_TRIANGLES, Quad.SIZE, Gdx.gl20.GL_UNSIGNED_SHORT, 0 );
 	}
@@ -118,10 +160,12 @@ public class NoosaScript extends Script {
 		}
 
 		((Buffer)vertices).position( 0 );
-		aXY.vertexPointer( 2, 4, vertices );
-
-		((Buffer)vertices).position( 2 );
-		aUV.vertexPointer( 2, 4, vertices );
+		int vbo = ensureScratchVBO();
+		Gdx.gl.glBindBuffer( Gdx.gl.GL_ARRAY_BUFFER, vbo );
+		Gdx.gl.glBufferData( Gdx.gl.GL_ARRAY_BUFFER, size * 16 * 4, vertices, Gdx.gl.GL_STREAM_DRAW );
+		aXY.vertexBuffer( 2, 4, 0 );
+		aUV.vertexBuffer( 2, 4, 2 );
+		Gdx.gl.glBindBuffer( Gdx.gl.GL_ARRAY_BUFFER, 0 );
 		
 		Gdx.gl20.glDrawElements( Gdx.gl20.GL_TRIANGLES, Quad.SIZE * size, Gdx.gl20.GL_UNSIGNED_SHORT, 0 );
 	}

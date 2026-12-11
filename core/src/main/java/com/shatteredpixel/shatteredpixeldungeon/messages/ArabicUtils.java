@@ -9,10 +9,19 @@ import java.util.regex.Pattern;
 //various functions needed to convert or adjust Arabic text for display
 public class ArabicUtils {
 
-	private static Matcher ARMatcher = Pattern.compile("\\p{InArabic}|\\p{InARABIC_PRESENTATION_FORMS_B}").matcher("");
+	private static boolean isArabicBlock(char c){
+		return c >= 0x0600 && c <= 0x06FF;
+	}
 
 	public static boolean containsARChars(String text){
-		return ARMatcher.reset(text).find();
+		if (text == null) return false;
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if ((c >= 0x0600 && c <= 0x06FF) || (c >= 0xFE70 && c <= 0xFEFF)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	//Maps Arabic Unicode block chars to their equivalents in Arabic Presentation Forms
@@ -120,7 +129,7 @@ public class ArabicUtils {
 				boolean arabicWord = false;
 				int j = i + 1;
 				while (j < input.length() && !splitOn(input.charAt(j))) {
-					if (Character.UnicodeBlock.of(input.charAt(j)) == Character.UnicodeBlock.ARABIC) {
+					if (isArabicBlock(input.charAt(j))) {
 						arabicWord = true;
 					}
 					j++;

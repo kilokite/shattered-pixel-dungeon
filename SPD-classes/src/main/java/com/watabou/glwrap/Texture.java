@@ -104,12 +104,11 @@ public class Texture {
 	
 		bind();
 		
-		IntBuffer imageBuffer = ByteBuffer.
+		ByteBuffer rawBuffer = ByteBuffer.
 			allocateDirect( w * h * 4 ).
-			order( ByteOrder.nativeOrder() ).
-			asIntBuffer();
-		imageBuffer.put( pixels );
-		((Buffer)imageBuffer).position( 0 );
+			order( ByteOrder.nativeOrder() );
+		rawBuffer.asIntBuffer().put( pixels );
+		((Buffer)rawBuffer).position( 0 );
 		
 		Gdx.gl.glTexImage2D(
 			Gdx.gl.GL_TEXTURE_2D,
@@ -120,7 +119,7 @@ public class Texture {
 			0,
 			Gdx.gl.GL_RGBA,
 			Gdx.gl.GL_UNSIGNED_BYTE,
-			imageBuffer );
+			rawBuffer );
 	}
 	
 	public void pixels( int w, int h, byte[] pixels ) {

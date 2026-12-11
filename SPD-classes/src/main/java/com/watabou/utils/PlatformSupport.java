@@ -236,4 +236,65 @@ public abstract class PlatformSupport {
 		return fonts.get(generator).get(key);
 	}
 
+	// Single-threaded & Web platform hooks (overridden by WebPlatformSupport so Thread/wait/notify stay unreachable in TeaVM)
+	public boolean isSingleThreaded(){
+		return false;
+	}
+
+	public boolean isMobileBrowser(){
+		return false;
+	}
+
+	public boolean isCurrentThreadActorThread(){
+		return Thread.currentThread().getName().equals("SHPD Actor Thread");
+	}
+
+	public void waitOnMonitor(Object monitor) throws InterruptedException {
+		monitor.wait();
+	}
+
+	public void waitOnMonitor(Object monitor, long timeoutMs) throws InterruptedException {
+		monitor.wait(timeoutMs);
+	}
+
+	public void notifyMonitor(Object monitor){
+		monitor.notify();
+	}
+
+	public void notifyAllMonitor(Object monitor){
+		monitor.notifyAll();
+	}
+
+	public Thread startThread(String name, Runnable task, boolean lowerPriorityOnSingleCore){
+		Thread t = new Thread(task);
+		if (lowerPriorityOnSingleCore && Runtime.getRuntime().availableProcessors() == 1) {
+			t.setPriority(Thread.NORM_PRIORITY - 1);
+		}
+		if (name != null) {
+			t.setName(name);
+		}
+		t.start();
+		return t;
+	}
+
+	public void setCurrentThreadName(String name){
+		Thread.currentThread().setName(name);
+	}
+
+	public void interruptThread(Thread t){
+		if (t != null) t.interrupt();
+	}
+
+	public boolean checkThreadInterrupted(){
+		return Thread.interrupted();
+	}
+
+	public void prepareLanguage(String langCode, Runnable onReady){
+		onReady.run();
+	}
+
+	public void onFirstFrameRendered(){
+		//no-op by default
+	}
+
 }

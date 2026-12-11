@@ -97,7 +97,7 @@ public class RenderedText extends Image {
 	
 	private synchronized void measure(){
 		
-		if (Thread.currentThread().getName().equals("SHPD Actor Thread")){
+		if (Game.platform != null && Game.platform.isCurrentThreadActorThread()){
 			throw new RuntimeException("Text measured from the actor thread!");
 		}
 		

@@ -74,14 +74,20 @@ public class GravityChaosTracker extends Buff {
 
 		//wait until all sprites have finished moving
 		for (Char ch : Actor.chars()){
-			try {
-				synchronized (ch.sprite) {
-					if (ch.sprite.isMoving) {
-						ch.sprite.wait();
-					}
+			if (ch.sprite != null && ch.sprite.isMoving) {
+				if (com.watabou.noosa.Game.platform.isSingleThreaded()) {
+					next();
+					return false;
 				}
-			} catch (InterruptedException e) {
+				try {
+					synchronized (ch.sprite) {
+						if (ch.sprite.isMoving) {
+							com.watabou.noosa.Game.platform.waitOnMonitor(ch.sprite);
+						}
+					}
+				} catch (InterruptedException e) {
 
+				}
 			}
 		}
 

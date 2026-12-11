@@ -297,7 +297,7 @@ public abstract class Actor implements Bundlable {
 					try {
 						synchronized (((Char)acting).sprite) {
 							if (((Char)acting).sprite.isMoving) {
-								((Char) acting).sprite.wait();
+								Game.platform.waitOnMonitor(((Char) acting).sprite);
 							}
 						}
 					} catch (InterruptedException e) {
@@ -305,7 +305,7 @@ public abstract class Actor implements Bundlable {
 					}
 				}
 				
-				interrupted = interrupted || Thread.interrupted();
+				interrupted = interrupted || Game.platform.checkThreadInterrupted();
 				
 				if (interrupted){
 					doNext = false;
@@ -324,7 +324,7 @@ public abstract class Actor implements Bundlable {
 			if (!doNext){
 				synchronized (Thread.currentThread()) {
 					
-					interrupted = interrupted || Thread.interrupted();
+					interrupted = interrupted || Game.platform.checkThreadInterrupted();
 					
 					if (interrupted){
 						current = null;
@@ -332,10 +332,10 @@ public abstract class Actor implements Bundlable {
 					}
 
 					//signals to the gamescene that actor processing is finished for now
-					Thread.currentThread().notify();
+					Game.platform.notifyMonitor(Thread.currentThread());
 					
 					try {
-						Thread.currentThread().wait();
+						Game.platform.waitOnMonitor(Thread.currentThread());
 					} catch (InterruptedException e) {
 						interrupted = true;
 					}
@@ -343,6 +343,52 @@ public abstract class Actor implements Bundlable {
 			}
 
 		} while (keepActorThreadAlive);
+	}
+
+	// Single-threaded frame-budgeted actor step for WebGL/TeaVM (zero coroutines, zero blocking)
+	public static void processSingleThreaded(long budgetMs) {
+		long startMs = com.badlogic.gdx.utils.TimeUtils.millis();
+		boolean doNext;
+
+		do {
+			current = null;
+			if (!Game.switchingScene()) {
+				float earliest = Float.MAX_VALUE;
+				for (Actor actor : all) {
+					if (actor.time < earliest ||
+							actor.time == earliest && (current == null || actor.actPriority() > current.actPriority())) {
+						earliest = actor.time;
+						current = actor;
+					}
+				}
+			}
+
+			if (current != null) {
+				now = current.time;
+				Actor acting = current;
+
+				if (acting instanceof Char && ((Char) acting).sprite != null) {
+					if (((Char) acting).sprite.isMoving) {
+						// Sprite still animating; yield back to render loop until movement completes
+						current = null;
+						return;
+					}
+				}
+
+				doNext = acting.act();
+				if (doNext && (Dungeon.hero == null || !Dungeon.hero.isAlive())) {
+					doNext = false;
+					current = null;
+				}
+			} else {
+				doNext = false;
+			}
+
+			if (doNext && com.badlogic.gdx.utils.TimeUtils.millis() - startMs >= budgetMs) {
+				current = null;
+				break;
+			}
+		} while (doNext);
 	}
 	
 	public static void add( Actor actor ) {

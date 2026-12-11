@@ -833,7 +833,7 @@ public class CharSprite extends MovieClip implements Tweener.Listener, MovieClip
 				if (ch != null) ch.onMotionComplete();
 
 				GameScene.sortMobSprites();
-				notifyAll();
+				Game.platform.notifyAllMonitor(this);
 			}
 
 		}

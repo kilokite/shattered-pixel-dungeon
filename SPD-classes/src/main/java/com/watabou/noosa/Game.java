@@ -86,9 +86,9 @@ public class Game implements ApplicationListener {
 	@Override
 	public void create() {
 		density = Gdx.graphics.getDensity();
-		if (density == Float.POSITIVE_INFINITY){
+		if (density == Float.POSITIVE_INFINITY || Float.isNaN(density) || density <= 0f){
 			density = 100f / 160f; //assume 100PPI if density can't be found
-		} else if (DeviceCompat.isDesktop()) {
+		} else if (!DeviceCompat.isWeb() && DeviceCompat.isDesktop()) {
 			int dispWidth = Gdx.graphics.getDisplayMode().width;
 			int dispHeight = Gdx.graphics.getDisplayMode().height;
 			float reportedWidth = dispWidth / Gdx.graphics.getPpiX();
@@ -167,7 +167,14 @@ public class Game implements ApplicationListener {
 		Gdx.gl.glDisable( Gdx.gl.GL_SCISSOR_TEST );
 		
 		step();
+
+		if (!firstFrameNotified && scene != null) {
+			firstFrameNotified = true;
+			if (platform != null) platform.onFirstFrameRendered();
+		}
 	}
+
+	private boolean firstFrameNotified = false;
 	
 	@Override
 	public void pause() {

@@ -60,7 +60,7 @@ public class TenguSprite extends MobSprite {
 		if (isMoving && anim != run){
 			synchronized (this){
 				isMoving = false;
-				notifyAll();
+				com.watabou.noosa.Game.platform.notifyAllMonitor(this);
 			}
 		}
 		super.play(anim);
@@ -118,7 +118,7 @@ public class TenguSprite extends MobSprite {
 				isMoving = false;
 				idle();
 
-				notifyAll();
+				com.watabou.noosa.Game.platform.notifyAllMonitor(this);
 			}
 		} else {
 			super.onComplete( anim );

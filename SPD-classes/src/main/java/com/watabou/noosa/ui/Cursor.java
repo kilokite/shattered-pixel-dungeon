@@ -54,7 +54,7 @@ public class Cursor {
 	public static void setCustomCursor(Type type, int zoom){
 
 		//custom cursors (i.e. images which replace the mouse icon) are only supported on desktop
-		if (!DeviceCompat.isDesktop()){
+		if (!DeviceCompat.isDesktop() || DeviceCompat.isWeb()){
 			return;
 		}
 

@@ -410,55 +410,52 @@ public class InterlevelScene extends PixelScene {
 		phase = Phase.FADE_IN;
 		timeLeft = fadeTime;
 		
-		if (thread == null) {
-			thread = new Thread() {
+		if (!Game.platform.isSingleThreaded() && thread == null) {
+			thread = Game.platform.startThread("SHPD Interlevel Thread", new Runnable() {
 				@Override
 				public void run() {
-					
-					try {
-
-						Actor.fixTime();
-
-						switch (mode) {
-							case DESCEND:
-								descend();
-								break;
-							case ASCEND:
-								ascend();
-								break;
-							case CONTINUE:
-								restore();
-								break;
-							case RESURRECT:
-								resurrect();
-								break;
-							case RETURN:
-								returnTo();
-								break;
-							case FALL:
-								fall();
-								break;
-							case RESET:
-								reset();
-								break;
-						}
-						
-					} catch (Exception e) {
-						
-						error = e;
-						
-					}
-
+					executeTransition();
 					synchronized (thread) {
 						if (phase == Phase.STATIC && error == null) {
 							afterLoading();
 						}
 					}
 				}
-			};
-			thread.start();
+			}, false);
 		}
 		waitingTime = 0f;
+	}
+
+	private void executeTransition() {
+		try {
+			Actor.fixTime();
+
+			switch (mode) {
+				case DESCEND:
+					descend();
+					break;
+				case ASCEND:
+					ascend();
+					break;
+				case CONTINUE:
+					restore();
+					break;
+				case RESURRECT:
+					resurrect();
+					break;
+				case RETURN:
+					returnTo();
+					break;
+				case FALL:
+					fall();
+					break;
+				case RESET:
+					reset();
+					break;
+			}
+		} catch (Exception e) {
+			error = e;
+		}
 	}
 
 	private int dots = 0;
@@ -496,11 +493,20 @@ public class InterlevelScene extends PixelScene {
 		case FADE_IN:
 			loadingText.alpha( Math.max(0, fadeTime - (timeLeft-0.333f)));
 			if ((timeLeft -= Game.elapsed) <= 0) {
-				synchronized (thread) {
-					if (!thread.isAlive() && error == null) {
+				if (Game.platform.isSingleThreaded()) {
+					executeTransition();
+					if (error == null) {
 						afterLoading();
 					} else {
 						phase = Phase.STATIC;
+					}
+				} else {
+					synchronized (thread) {
+						if (!thread.isAlive() && error == null) {
+							afterLoading();
+						} else {
+							phase = Phase.STATIC;
+						}
 					}
 				}
 			}

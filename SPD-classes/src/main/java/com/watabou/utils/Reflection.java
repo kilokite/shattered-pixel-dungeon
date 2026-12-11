@@ -26,18 +26,29 @@ import com.watabou.noosa.Game;
 
 //wrapper for libGDX reflection
 public class Reflection {
+
+	public interface Provider {
+		boolean isMemberClass( Class cls );
+		boolean isStatic( Class cls );
+		<T> T newInstanceUnhandled( Class<T> cls ) throws Exception;
+		Class forNameUnhandled( String name ) throws Exception;
+	}
+
+	public static Provider provider = null;
 	
 	public static boolean isMemberClass( Class cls ){
+		if (provider != null) return provider.isMemberClass(cls);
 		return ClassReflection.isMemberClass(cls);
 	}
 	
 	public static boolean isStatic( Class cls ){
+		if (provider != null) return provider.isStatic(cls);
 		return ClassReflection.isStaticClass(cls);
 	}
 	
 	public static <T> T newInstance( Class<T> cls ){
 		try {
-			return ClassReflection.newInstance(cls);
+			return newInstanceUnhandled(cls);
 		} catch (Exception e) {
 			Game.reportException(e);
 			return null;
@@ -45,12 +56,13 @@ public class Reflection {
 	}
 	
 	public static <T> T newInstanceUnhandled( Class<T> cls ) throws Exception {
+		if (provider != null) return provider.newInstanceUnhandled(cls);
 		return ClassReflection.newInstance(cls);
 	}
 	
 	public static Class forName( String name ){
 		try {
-			return ClassReflection.forName( name );
+			return forNameUnhandled( name );
 		} catch (Exception e) {
 			Game.reportException(e);
 			return null;
@@ -58,6 +70,7 @@ public class Reflection {
 	}
 	
 	public static Class forNameUnhandled( String name ) throws Exception {
+		if (provider != null) return provider.forNameUnhandled(name);
 		return ClassReflection.forName( name );
 	}
 	
