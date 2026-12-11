@@ -1,0 +1,2 @@
+# Runtime cloud save storage (never commit user saves)
+cloud-api/storage/

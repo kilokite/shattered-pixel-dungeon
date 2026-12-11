@@ -1,0 +1,408 @@
+import org.teavm.gradle.api.OptimizationLevel
+
+import java.io.BufferedOutputStream
+import java.io.DataOutputStream
+import java.io.FileOutputStream
+import java.lang.reflect.Constructor
+import java.lang.reflect.Modifier
+import java.net.URL
+import java.net.URLClassLoader
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+
+plugins {
+    id 'java'
+    id 'com.github.xpenatan.gdx-teavm' version '1.7.1'
+}
+
+def gdxTeaVMVersion = '1.7.1'
+
+[compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
+java.sourceCompatibility = java.targetCompatibility = JavaVersion.VERSION_17
+
+repositories {
+    mavenCentral()
+    maven { url 'https://teavm.org/maven/repository/' }
+}
+
+dependencies {
+    implementation project(':core')
+    implementation project(':services:updates:debugUpdates')
+    implementation project(':services:news:debugNews')
+    implementation "com.github.xpenatan.gdx-teavm:gdx-controllers-web:$gdxTeaVMVersion"
+    // Only needed for javac to see PlatformSupport.getGeneratorForString signature; never bundled into TeaVM!
+    compileOnly "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
+}
+
+def generatedReflectionDir = layout.buildDirectory.dir('generated/sources/webReflection/java')
+def packedAssetsDir = layout.buildDirectory.dir('web-assets')
+def emptyAssetsDir = layout.buildDirectory.dir('empty-assets')
+
+sourceSets {
+    main {
+        java {
+            srcDir generatedReflectionDir
+        }
+    }
+}
+
+// Compile-time class registry generator:
+// Scans compiled :SPD-classes and :core classes on the build JVM and emits direct `new Foo()` factories
+// plus exact `forName` / `isMemberClass` / `isStatic` metadata. Eliminates TeaVM reflection overhead
+// and guarantees 100% compatibility in both JS and WasmGC targets.
+tasks.register('generateWebReflectionRegistry') {
+    dependsOn ':SPD-classes:compileJava', ':core:compileJava', ':services:compileJava'
+    def outDir = generatedReflectionDir.get().asFile
+    outputs.dir(outDir)
+
+    doLast {
+        def spdClassesDir = project(':SPD-classes').layout.buildDirectory.dir('classes/java/main').get().asFile
+        def coreClassesDir = project(':core').layout.buildDirectory.dir('classes/java/main').get().asFile
+        def servicesClassesDir = project(':services').layout.buildDirectory.dir('classes/java/main').get().asFile
+
+        def urls = [spdClassesDir.toURI().toURL(), coreClassesDir.toURI().toURL(), servicesClassesDir.toURI().toURL()]
+        configurations.compileClasspath.resolve().each { f -> urls.add(f.toURI().toURL()) }
+
+        def loader = new URLClassLoader(urls as URL[], Thread.currentThread().contextClassLoader)
+        try {
+            def allBinaryNames = new TreeSet<String>()
+            [spdClassesDir, coreClassesDir].each { root ->
+                if (!root.exists()) return
+                root.eachFileRecurse { f ->
+                    if (f.isFile() && f.name.endsWith('.class')) {
+                        def rel = root.toPath().relativize(f.toPath()).toString()
+                        def binName = rel.substring(0, rel.length() - 6).replace('\\', '.').replace('/', '.')
+                        // Skip anonymous classes ($1, $2, ...) and module-info/package-info
+                        if (!(binName ==~ /.*\$\d+($|\$.*)/) && !binName.endsWith('package-info') && !binName.endsWith('module-info')) {
+                            // Skip FreeType / PlatformSupport subclasses that aren't used on web
+                            if (binName.startsWith('com.shatteredpixel.shatteredpixeldungeon.') || binName.startsWith('com.watabou.')) {
+                                allBinaryNames.add(binName)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Group classes by package so package-private classes and constructors are legally accessible!
+            def pkgMap = new TreeMap<String, List<Map>>()
+            def totalForName = 0
+            def totalInstantiable = 0
+
+            allBinaryNames.each { binName ->
+                try {
+                    Class<?> cls = Class.forName(binName, false, loader)
+                    int mods = cls.getModifiers()
+
+                    // Check enclosing visibility chain - skip private nested classes (cannot be referenced from generated code)
+                    boolean accessibleInPkg = !Modifier.isPrivate(mods)
+                    Class<?> enc = cls.getDeclaringClass()
+                    while (enc != null && accessibleInPkg) {
+                        if (Modifier.isPrivate(enc.getModifiers())) {
+                            accessibleInPkg = false
+                        }
+                        enc = enc.getDeclaringClass()
+                    }
+                    if (!accessibleInPkg) return
+
+                    // Check if it's a non-static member class
+                    boolean isMember = cls.isMemberClass()
+                    boolean isStatic = Modifier.isStatic(mods)
+
+                    // Check if concrete and has accessible (non-private) 0-arg constructor
+                    boolean canInstantiate = false
+                    if (!cls.isInterface() && !cls.isEnum() && !cls.isAnnotation() && !Modifier.isAbstract(mods) && (!isMember || isStatic)) {
+                        try {
+                            Constructor<?> ctor = cls.getDeclaredConstructor()
+                            if (!Modifier.isPrivate(ctor.getModifiers())) {
+                                canInstantiate = true
+                            }
+                        } catch (NoSuchMethodException ignored) {
+                        }
+                    }
+
+                    String pkg = cls.getPackage() != null ? cls.getPackage().getName() : ''
+                    String srcName = binName.replace('$', '.')
+                    pkgMap.computeIfAbsent(pkg, { new ArrayList<Map>() }).add([
+                        binName: binName,
+                        srcName: srcName,
+                        isMember: isMember,
+                        isStatic: isStatic,
+                        canInstantiate: canInstantiate
+                    ])
+                    totalForName++
+                    if (canInstantiate) totalInstantiable++
+                } catch (Throwable ignored) {
+                    // Ignore classes that can't be loaded on build classpath
+                }
+            }
+
+            if (outDir.exists()) outDir.deleteDir()
+            outDir.mkdirs()
+
+            def pkgHelperCalls = []
+            def pkgIdx = 0
+            pkgMap.each { pkg, entries ->
+                def helperSimple = "_WebRefReg_" + (pkgIdx++)
+                def helperFqn = pkg.isEmpty() ? helperSimple : "${pkg}.${helperSimple}"
+                def pkgDir = new File(outDir, pkg.replace('.', '/'))
+                pkgDir.mkdirs()
+
+                def sb = new StringBuilder()
+                if (!pkg.isEmpty()) {
+                    sb.append("package ").append(pkg).append(";\n\n")
+                }
+                sb.append("import com.shatteredpixel.shatteredpixeldungeon.web.WebReflectionProvider;\n\n")
+                sb.append("@SuppressWarnings(\"deprecation\")\n")
+                sb.append("public final class ").append(helperSimple).append(" {\n")
+
+                // Split into chunks of 80 classes per helper method to keep JVM/TeaVM method sizes compact
+                int chunkSize = 80
+                int numChunks = (int) Math.ceil(entries.size() / (double) chunkSize)
+                sb.append("    public static void register(WebReflectionProvider p) {\n")
+                for (int c = 0; c < numChunks; c++) {
+                    sb.append("        r").append(c).append("(p);\n")
+                }
+                sb.append("    }\n")
+
+                for (int c = 0; c < numChunks; c++) {
+                    int start = c * chunkSize
+                    int end = Math.min(entries.size(), start + chunkSize)
+                    sb.append("    private static void r").append(c).append("(WebReflectionProvider p) {\n")
+                    for (int i = start; i < end; i++) {
+                        def e = entries[i]
+                        if (e.canInstantiate) {
+                            sb.append("        p.reg(\"").append(e.binName).append("\", ")
+                              .append(e.srcName).append(".class, ")
+                              .append(e.isMember).append(", ")
+                              .append(e.isStatic).append(", ")
+                              .append(e.srcName).append("::new);\n")
+                        } else {
+                            sb.append("        p.regClass(\"").append(e.binName).append("\", ")
+                              .append(e.srcName).append(".class, ")
+                              .append(e.isMember).append(", ")
+                              .append(e.isStatic).append(");\n")
+                        }
+                    }
+                    sb.append("    }\n")
+                }
+                sb.append("}\n")
+
+                new File(pkgDir, "${helperSimple}.java").setText(sb.toString(), 'UTF-8')
+                pkgHelperCalls.add(helperFqn)
+            }
+
+            // Master initializer class
+            def masterPkgDir = new File(outDir, 'com/shatteredpixel/shatteredpixeldungeon/web')
+            masterPkgDir.mkdirs()
+            def msb = new StringBuilder()
+            msb.append("package com.shatteredpixel.shatteredpixeldungeon.web;\n\n")
+            msb.append("public final class WebReflectionRegistry {\n")
+            msb.append("    public static void registerAll(WebReflectionProvider p) {\n")
+            pkgHelperCalls.each { fqn ->
+                msb.append("        ").append(fqn).append(".register(p);\n")
+            }
+            msb.append("    }\n")
+            msb.append("}\n")
+            new File(masterPkgDir, 'WebReflectionRegistry.java').setText(msb.toString(), 'UTF-8')
+
+            logger.lifecycle("Generated WebReflectionRegistry: ${totalForName} classes (${totalInstantiable} instantiable) across ${pkgMap.size()} packages")
+        } finally {
+            loader.close()
+        }
+    }
+}
+
+compileJava.dependsOn tasks.named('generateWebReflectionRegistry')
+
+// Binary pack helper:
+// Format: [int32 count] repeated { [uint16 pathLen][utf8 path][int32 dataLen][raw bytes] }
+// Zero runtime decompression library needed; parsed in <2ms in browser, compressed transparently by HTTP gzip/Brotli.
+def writePack = { File outFile, List<Map> files ->
+    outFile.parentFile.mkdirs()
+    new DataOutputStream(new BufferedOutputStream(new FileOutputStream(outFile))).withCloseable { dos ->
+        dos.writeInt(files.size())
+        files.each { item ->
+            byte[] pathBytes = ((String) item.path).getBytes(StandardCharsets.UTF_8)
+            byte[] dataBytes = Files.readAllBytes(((File) item.file).toPath())
+            dos.writeShort(pathBytes.length)
+            dos.write(pathBytes)
+            dos.writeInt(dataBytes.length)
+            dos.write(dataBytes)
+        }
+    }
+}
+
+tasks.register('prepareWebAssets') {
+    def srcAssets = project(':core').file('src/main/assets')
+    def outAssets = packedAssetsDir.get().asFile
+    def emptyDir = emptyAssetsDir.get().asFile
+    inputs.dir(srcAssets)
+    outputs.dir(outAssets)
+    outputs.dir(emptyDir)
+
+    doLast {
+        emptyDir.mkdirs()
+        if (outAssets.exists()) outAssets.deleteDir()
+        outAssets.mkdirs()
+
+        def coreFiles = []
+        def soundFiles = []
+        def splashFiles = []
+        def langBuckets = new TreeMap<String, List<Map>>()
+
+        srcAssets.eachFileRecurse { f ->
+            if (!f.isFile()) return
+            def rel = srcAssets.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+
+            if (rel.startsWith('music/')) {
+                // Keep music tracks as individual streamable static files (0 bytes downloaded at startup!)
+                def dest = new File(outAssets, rel)
+                dest.parentFile.mkdirs()
+                Files.copy(f.toPath(), dest.toPath())
+            } else if (rel.startsWith('sounds/')) {
+                soundFiles.add([path: rel, file: f])
+                // Also copy raw sounds as fallback for on-demand fetch if played before pack completes
+                def dest = new File(outAssets, rel)
+                dest.parentFile.mkdirs()
+                Files.copy(f.toPath(), dest.toPath())
+            } else if (rel.startsWith('splashes/') && !rel.startsWith('splashes/title/')) {
+                splashFiles.add([path: rel, file: f])
+            } else if (rel.startsWith('messages/') && rel.endsWith('.properties')) {
+                // Group by language code: actors.properties -> "en", actors_zh.properties -> "zh"
+                def baseName = f.name.substring(0, f.name.length() - '.properties'.length())
+                def usIdx = baseName.indexOf('_')
+                def langCode = (usIdx < 0) ? 'en' : baseName.substring(usIdx + 1)
+                langBuckets.computeIfAbsent(langCode, { [] }).add([path: rel, file: f])
+            } else {
+                // Core textures, interfaces, sprites, environment, effects, gdx skin, pixel_font.ttf
+                coreFiles.add([path: rel, file: f])
+            }
+        }
+
+        writePack(new File(outAssets, 'core-pack.bin'), coreFiles)
+        writePack(new File(outAssets, 'sounds-pack.bin'), soundFiles)
+        writePack(new File(outAssets, 'splashes-pack.bin'), splashFiles)
+
+        langBuckets.each { langCode, files ->
+            writePack(new File(outAssets, "lang/${langCode}.bin"), files)
+        }
+
+        logger.lifecycle("Prepared web assets: core-pack=${new File(outAssets, 'core-pack.bin').length() / 1024}KB (${coreFiles.size()} files), sounds-pack=${new File(outAssets, 'sounds-pack.bin').length() / 1024}KB, splashes-pack=${new File(outAssets, 'splashes-pack.bin').length() / 1024}KB, ${langBuckets.size()} language packs")
+    }
+}
+
+gdxTeaVM {
+    assets(emptyAssetsDir)
+
+    webDefaults {
+        mainClass = 'com.shatteredpixel.shatteredpixeldungeon.web.WebLauncher'
+        htmlTitle = 'Shattered Pixel Dungeon'
+        generateIndexHtml = false
+        copyLoadingAsset = false
+        copyAssets = true
+        asyncEnabled = false
+        optimization = OptimizationLevel.BALANCED
+        obfuscated = true
+        outOfProcess = true
+        processMemory = 2048
+    }
+
+    js {
+        targetFileName = 'app.js'
+        serverPort = 8080
+    }
+
+    wasm {
+        targetFileName = 'app.wasm'
+        copyRuntime = true
+        modularRuntime = false
+        serverPort = 8081
+    }
+}
+
+// Wire prepareWebAssets and copy our custom HTML/SW/packed assets into built dist folders
+def wireDistPackaging = { String targetName, String buildTaskName, String distSubdir ->
+    tasks.register("packageWeb${targetName}") {
+        dependsOn tasks.named('prepareWebAssets'), tasks.named(buildTaskName)
+        doLast {
+            def webappDir = layout.buildDirectory.dir("dist/${distSubdir}/webapp").get().asFile
+            copy {
+                from packedAssetsDir
+                into new File(webappDir, 'assets')
+            }
+            copy {
+                from file('src/main/webapp')
+                into webappDir
+            }
+        }
+    }
+}
+
+afterEvaluate {
+    if (tasks.findByName('gdx_teavm_web_js_build') != null) {
+        tasks.named('gdx_teavm_web_js_build').configure { dependsOn tasks.named('prepareWebAssets') }
+        wireDistPackaging('Js', 'gdx_teavm_web_js_build', 'js')
+    }
+    if (tasks.findByName('gdx_teavm_web_wasm_build') != null) {
+        tasks.named('gdx_teavm_web_wasm_build').configure { dependsOn tasks.named('prepareWebAssets') }
+        wireDistPackaging('Wasm', 'gdx_teavm_web_wasm_build', 'wasm')
+    }
+
+    // Unified production bundle: includes BOTH WasmGC (preferred on modern browsers) and JS (automatic fallback)
+    // plus packed assets, custom index.html, and Service Worker for instant repeat loads!
+    tasks.register('assembleWebUnified') {
+        dependsOn tasks.named('prepareWebAssets')
+        if (tasks.findByName('gdx_teavm_web_js_build') != null) dependsOn tasks.named('gdx_teavm_web_js_build')
+        if (tasks.findByName('gdx_teavm_web_wasm_build') != null) dependsOn tasks.named('gdx_teavm_web_wasm_build')
+
+        def outDir = layout.buildDirectory.dir('dist/unified')
+        outputs.dir(outDir)
+
+        doLast {
+            def dest = outDir.get().asFile
+            if (dest.exists()) dest.deleteDir()
+            dest.mkdirs()
+
+            def jsWebapp = layout.buildDirectory.dir('dist/js/webapp').get().asFile
+            def wasmWebapp = layout.buildDirectory.dir('dist/wasm/webapp').get().asFile
+
+            // Copy runtime scripts & JS bundle
+            if (jsWebapp.exists()) {
+                copy {
+                    from jsWebapp
+                    into dest
+                }
+            }
+            // Copy WasmGC bundle & runtime (app.wasm + runtime js)
+            if (wasmWebapp.exists()) {
+                copy {
+                    from wasmWebapp
+                    include '*.wasm', '*.wasm-runtime.js', 'wasm-gc-runtime*.js', 'scripts/**'
+                    into dest
+                }
+            }
+            // Copy packed assets
+            copy {
+                from packedAssetsDir
+                into new File(dest, 'assets')
+            }
+            // Copy custom index.html, cloud-sync.js, icons, and sw.js
+            copy {
+                from file('src/main/webapp')
+                into dest
+            }
+            // Copy PHP Cloud Save API backend into dist/unified/api/cloud/
+            copy {
+                from file('cloud-api')
+                exclude 'storage/**'
+                into new File(dest, 'api/cloud')
+            }
+            copy {
+                from project(':desktop').file('src/main/assets/icons/icon_256.png')
+                into dest
+                rename { 'favicon.png' }
+            }
+            logger.lifecycle("Unified Web distribution ready at: ${dest.absolutePath}")
+        }
+    }
+}
