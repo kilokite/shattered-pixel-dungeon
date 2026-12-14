@@ -129,7 +129,9 @@ public class CellSelector extends ScrollArea {
 	private float zoom( float value ) {
 
 		value = GameMath.gate( PixelScene.minZoom, value, PixelScene.maxZoom );
-		SPDSettings.zoom((int) (value - PixelScene.defaultZoom));
+		if (!Game.platform.isSpectatorMode()) {
+			SPDSettings.zoom((int) (value - PixelScene.defaultZoom));
+		}
 		camera.zoom( value );
 
 		//Resets char and item sprite positions with the new camera zoom
@@ -150,7 +152,7 @@ public class CellSelector extends ScrollArea {
 	}
 	
 	public void select( int cell, int button ) {
-		if (enabled && Dungeon.hero.ready && !GameScene.interfaceBlockingHero()
+		if (enabled && (Dungeon.hero.ready || Game.platform.isSpectatorMode()) && !GameScene.interfaceBlockingHero()
 				&& listener != null && cell != -1) {
 
 			switch (button){

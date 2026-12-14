@@ -22,6 +22,7 @@
 package com.shatteredpixel.shatteredpixeldungeon.ui;
 
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
+import com.watabou.noosa.Game;
 import com.watabou.noosa.Image;
 
 public class BusyIndicator extends Image {
@@ -37,6 +38,6 @@ public class BusyIndicator extends Image {
 	@Override
 	public void update() {
 		super.update();
-		visible = Dungeon.hero.isAlive() && !Dungeon.hero.ready;
+		visible = Dungeon.hero.isAlive() && !Dungeon.hero.ready && !Game.platform.isSpectatorMode();
 	}
 }

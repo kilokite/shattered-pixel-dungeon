@@ -287,6 +287,12 @@ public class WndBag extends WndTabbed {
 		InventorySlot slot = new InventorySlot( item ){
 			@Override
 			protected void onClick() {
+				if (Game.platform.isSpectatorMode()) {
+					if (item != null && !(item instanceof Placeholder)) {
+						Game.scene().addToFront(new WndInfoItem(item));
+					}
+					return;
+				}
 				if (lastBag != item && !lastBag.contains(item) && !item.isEquipped(Dungeon.hero)){
 
 					hide();
@@ -307,6 +313,10 @@ public class WndBag extends WndTabbed {
 
 			@Override
 			protected void onRightClick() {
+				if (Game.platform.isSpectatorMode()) {
+					onClick();
+					return;
+				}
 				if (lastBag != item && !lastBag.contains(item) && !item.isEquipped(Dungeon.hero)){
 
 					hide();
@@ -337,6 +347,10 @@ public class WndBag extends WndTabbed {
 
 			@Override
 			protected boolean onLongClick() {
+				if (Game.platform.isSpectatorMode()) {
+					onClick();
+					return true;
+				}
 				if (selector == null && item.defaultAction() != null) {
 					hide();
 					QuickSlotButton.set( item );

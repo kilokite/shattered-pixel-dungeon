@@ -310,6 +310,7 @@ public class Toolbar extends Component {
 			
 			@Override
 			protected boolean onLongClick() {
+				if (Game.platform.isSpectatorMode()) return false;
 				Dungeon.hero.search(true);
 				return true;
 			}
@@ -323,7 +324,7 @@ public class Toolbar extends Component {
 
 			@Override
 			protected void onClick() {
-				if (Dungeon.hero != null && (Dungeon.hero.ready || !Dungeon.hero.isAlive())) {
+				if (Dungeon.hero != null && (Dungeon.hero.ready || !Dungeon.hero.isAlive() || Game.platform.isSpectatorMode())) {
 					if (SPDSettings.interfaceSize() == 2) {
 						GameScene.toggleInvPane();
 					} else {
@@ -351,6 +352,7 @@ public class Toolbar extends Component {
 			
 			@Override
 			protected boolean onLongClick() {
+				if (Game.platform.isSpectatorMode()) return false;
 				GameScene.show(new WndQuickBag(null));
 				return true;
 			}

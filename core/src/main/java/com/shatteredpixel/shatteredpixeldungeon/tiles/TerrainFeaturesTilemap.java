@@ -53,6 +53,15 @@ public class TerrainFeaturesTilemap extends DungeonTilemap {
 		instance = this;
 	}
 
+	public void rebind(SparseArray<Plant> plants, SparseArray<Trap> traps) {
+		this.plants = plants;
+		this.traps = traps;
+		if (Dungeon.level != null) {
+			map(Dungeon.level.map, Dungeon.level.width());
+			updateMap();
+		}
+	}
+
 	protected int getTileVisual(int pos, int tile, boolean flat){
 		if (traps.get(pos) != null){
 			Trap trap = traps.get(pos);

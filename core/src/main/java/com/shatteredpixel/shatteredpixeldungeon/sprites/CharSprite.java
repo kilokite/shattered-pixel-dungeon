@@ -165,6 +165,26 @@ public class CharSprite extends MovieClip implements Tweener.Listener, MovieClip
 		ch.updateSpriteState();
 	}
 
+	/**
+	 * Rebinds an existing live sprite to a newly deserialized spectator Char without snapping
+	 * ongoing movement animations or randomizing facing direction.
+	 */
+	public void rebindSpectator( Char ch ) {
+		this.ch = ch;
+		ch.sprite = this;
+		if (!isMoving) {
+			place( ch.pos );
+		}
+		if (ch != Dungeon.hero) {
+			if (health == null) {
+				health = new CharHealthIndicator(ch);
+			} else {
+				health.target(ch);
+			}
+		}
+		ch.updateSpriteState();
+	}
+
 	@Override
 	public void destroy() {
 		super.destroy();
@@ -201,6 +221,9 @@ public class CharSprite extends MovieClip implements Tweener.Listener, MovieClip
 			if (args.length > 0) {
 				text = Messages.format( text, args );
 			}
+			if (ch != null && !Game.platform.isSpectatorMode()) {
+				Game.platform.onCharVisualEvent("s", ch.id(), ch.pos, ch.pos, color, icon, text);
+			}
 			float x = destinationCenter().x;
 			float y = destinationCenter().y - height()/2f;
 			int pos = DungeonTilemap.worldToTile(x, y + height(), Dungeon.level.width());
@@ -217,6 +240,9 @@ public class CharSprite extends MovieClip implements Tweener.Listener, MovieClip
 	}
 	
 	public void move( int from, int to ) {
+		if (ch != null && !Game.platform.isSpectatorMode()) {
+			Game.platform.onCharVisualEvent("m", ch.id(), from, to, 0, -1, null);
+		}
 		turnTo( from , to );
 
 		play( run );
@@ -258,6 +284,9 @@ public class CharSprite extends MovieClip implements Tweener.Listener, MovieClip
 	}
 	
 	public synchronized void attack( int cell, Callback callback ) {
+		if (ch != null && !Game.platform.isSpectatorMode()) {
+			Game.platform.onCharVisualEvent("a", ch.id(), ch.pos, cell, 0, -1, null);
+		}
 		animCallback = callback;
 		turnTo( ch.pos, cell );
 		play( attack );
@@ -278,6 +307,9 @@ public class CharSprite extends MovieClip implements Tweener.Listener, MovieClip
 	}
 	
 	public synchronized void zap( int cell, Callback callback ) {
+		if (ch != null && !Game.platform.isSpectatorMode()) {
+			Game.platform.onCharVisualEvent("z", ch.id(), ch.pos, cell, 0, -1, null);
+		}
 		animCallback = callback;
 		turnTo( ch.pos, cell );
 		play( zap );
@@ -309,6 +341,9 @@ public class CharSprite extends MovieClip implements Tweener.Listener, MovieClip
 	}
 
 	public void die() {
+		if (ch != null && !Game.platform.isSpectatorMode()) {
+			Game.platform.onCharVisualEvent("d", ch.id(), ch.pos, ch.pos, 0, -1, null);
+		}
 		sleeping = false;
 		processStateRemoval( State.PARALYSED );
 		play( die );

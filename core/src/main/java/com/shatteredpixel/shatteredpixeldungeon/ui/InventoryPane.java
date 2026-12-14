@@ -48,6 +48,7 @@ import com.watabou.input.KeyEvent;
 import com.watabou.input.PointerEvent;
 import com.watabou.noosa.BitmapText;
 import com.watabou.noosa.ColorBlock;
+import com.watabou.noosa.Game;
 import com.watabou.noosa.Image;
 import com.watabou.noosa.NinePatch;
 import com.watabou.noosa.PointerArea;
@@ -446,8 +447,8 @@ public class InventoryPane extends Component {
 	public synchronized void update() {
 		super.update();
 
-		if (lastEnabled != (Dungeon.hero.ready || !Dungeon.hero.isAlive())) {
-			lastEnabled = (Dungeon.hero.ready || !Dungeon.hero.isAlive());
+		if (lastEnabled != (Dungeon.hero.ready || !Dungeon.hero.isAlive() || Game.platform.isSpectatorMode())) {
+			lastEnabled = (Dungeon.hero.ready || !Dungeon.hero.isAlive() || Game.platform.isSpectatorMode());
 
 			boolean lostInvent = Dungeon.hero.belongings.lostInventory();
 			for (InventorySlot b : equipped){
@@ -496,6 +497,13 @@ public class InventoryPane extends Component {
 
 		@Override
 		protected void onClick() {
+			if (Game.platform.isSpectatorMode()) {
+				if (item != null && !(item instanceof WndBag.Placeholder)) {
+					GameScene.centerNextWndOnInvPane();
+					GameScene.show(new WndInfoItem(item));
+				}
+				return;
+			}
 			if (lastBag != item && !lastBag.contains(item) && !item.isEquipped(Dungeon.hero)){
 				updateInventory();
 				return;
@@ -532,6 +540,10 @@ public class InventoryPane extends Component {
 
 		@Override
 		protected boolean onLongClick() {
+			if (Game.platform.isSpectatorMode()) {
+				onClick();
+				return true;
+			}
 			if (selector == null && item.defaultAction() != null) {
 				QuickSlotButton.set( item );
 				return true;
@@ -546,6 +558,10 @@ public class InventoryPane extends Component {
 
 		@Override
 		protected void onMiddleClick() {
+			if (Game.platform.isSpectatorMode()) {
+				onClick();
+				return;
+			}
 			if (lastBag != item && !lastBag.contains(item) && !item.isEquipped(Dungeon.hero)){
 				updateInventory();
 				return;
@@ -576,6 +592,10 @@ public class InventoryPane extends Component {
 
 		@Override
 		protected void onRightClick() {
+			if (Game.platform.isSpectatorMode()) {
+				onClick();
+				return;
+			}
 			if (lastBag != item && !lastBag.contains(item) && !item.isEquipped(Dungeon.hero)){
 				updateInventory();
 				return;

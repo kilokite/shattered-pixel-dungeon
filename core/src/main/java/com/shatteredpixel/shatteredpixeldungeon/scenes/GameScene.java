@@ -95,6 +95,7 @@ import com.shatteredpixel.shatteredpixeldungeon.ui.ActionIndicator;
 import com.shatteredpixel.shatteredpixeldungeon.ui.AttackIndicator;
 import com.shatteredpixel.shatteredpixeldungeon.ui.Banner;
 import com.shatteredpixel.shatteredpixeldungeon.ui.BossHealthBar;
+import com.shatteredpixel.shatteredpixeldungeon.ui.BuffIndicator;
 import com.shatteredpixel.shatteredpixeldungeon.ui.CharHealthIndicator;
 import com.shatteredpixel.shatteredpixeldungeon.ui.GameLog;
 import com.shatteredpixel.shatteredpixeldungeon.ui.Icons;
@@ -141,8 +142,10 @@ import com.watabou.noosa.Visual;
 import com.watabou.noosa.audio.Sample;
 import com.watabou.noosa.particles.Emitter;
 import com.watabou.noosa.tweeners.Tweener;
+import com.watabou.utils.BArray;
 import com.watabou.utils.Callback;
 import com.watabou.utils.GameMath;
+import com.watabou.utils.PathFinder;
 import com.watabou.utils.PlatformSupport;
 import com.watabou.utils.Point;
 import com.watabou.utils.PointF;
@@ -201,6 +204,7 @@ public class GameScene extends PixelScene {
 	private Group checkedCells;
 	private Group targetedCells;
 	private Group healthIndicators;
+	private java.util.HashMap<Integer, CharSprite> spectatorMobSprites = new java.util.HashMap<>();
 
 	private InventoryPane inventory;
 	private static boolean invVisible = true;
@@ -227,7 +231,9 @@ public class GameScene extends PixelScene {
 
 		Dungeon.level.playLevelMusic();
 
-		SPDSettings.lastClass(Dungeon.hero.heroClass.ordinal());
+		if (!Game.platform.isSpectatorMode()) {
+			SPDSettings.lastClass(Dungeon.hero.heroClass.ordinal());
+		}
 		
 		super.create();
 		Camera.main.zoom( GameMath.gate(minZoom, defaultZoom + SPDSettings.zoom(), maxZoom));
@@ -573,7 +579,7 @@ public class GameScene extends PixelScene {
 				break;
 		}
 
-		ArrayList<Item> dropped = Dungeon.droppedItems.get( Dungeon.depth );
+		ArrayList<Item> dropped = Game.platform.isSpectatorMode() ? null : Dungeon.droppedItems.get( Dungeon.depth );
 		if (dropped != null) {
 			for (Item item : dropped) {
 				int pos = Dungeon.level.randomRespawnCell( null );
@@ -591,7 +597,16 @@ public class GameScene extends PixelScene {
 			Dungeon.droppedItems.remove( Dungeon.depth );
 		}
 
-		Dungeon.hero.next();
+		if (Game.platform.isSpectatorMode()) {
+			Dungeon.hero.ready = false;
+			if (resume != null) resume.visible = resume.active = false;
+			if (action != null) action.visible = action.active = false;
+			if (loot != null) loot.visible = loot.active = false;
+			if (attack != null) attack.visible = attack.active = false;
+			selectCell(defaultCellListener);
+		} else {
+			Dungeon.hero.next();
+		}
 
 		switch (InterlevelScene.mode){
 			case FALL: case DESCEND: case CONTINUE:
@@ -727,7 +742,7 @@ public class GameScene extends PixelScene {
 		}
 
 		//Tutorial
-		if (SPDSettings.intro()){
+		if (!Game.platform.isSpectatorMode() && SPDSettings.intro()){
 
 			if (Document.ADVENTURERS_GUIDE.isPageFound(Document.GUIDE_INTRO)){
 				GameScene.flashForDocument(Document.ADVENTURERS_GUIDE, Document.GUIDE_INTRO);
@@ -746,14 +761,14 @@ public class GameScene extends PixelScene {
 			if (inventory != null) inventory.visible = inventory.active = false;
 		}
 
-		if (!SPDSettings.intro() &&
+		if (!Game.platform.isSpectatorMode() && !SPDSettings.intro() &&
 				Rankings.INSTANCE.totalNumber > 0 &&
 				!Document.ADVENTURERS_GUIDE.isPageRead(Document.GUIDE_DIEING)){
 			GameScene.flashForDocument(Document.ADVENTURERS_GUIDE, Document.GUIDE_DIEING);
 		}
 
 		TrinketCatalyst cata = Dungeon.hero.belongings.getItem(TrinketCatalyst.class);
-		if (cata != null && cata.hasRolledTrinkets()){
+		if (!Game.platform.isSpectatorMode() && cata != null && cata.hasRolledTrinkets()){
 			addToFront(new TrinketCatalyst.WndTrinket(cata));
 		}
 
@@ -762,18 +777,26 @@ public class GameScene extends PixelScene {
 
 		//re-show WndResurrect if needed
 		if (!Dungeon.hero.isAlive()){
-			//check if hero has an unblessed ankh
-			Ankh ankh = null;
-			for (Ankh i : Dungeon.hero.belongings.getAllItems(Ankh.class)){
-				if (!i.isBlessed()){
-					ankh = i;
+			if (Game.platform.isSpectatorMode()) {
+				gameOver();
+			} else {
+				//check if hero has an unblessed ankh
+				Ankh ankh = null;
+				for (Ankh i : Dungeon.hero.belongings.getAllItems(Ankh.class)){
+					if (!i.isBlessed()){
+						ankh = i;
+					}
+				}
+				if (ankh != null && GamesInProgress.gameExists(GamesInProgress.curSlot)) {
+					add(new WndResurrect(ankh));
+				} else {
+					gameOver();
 				}
 			}
-			if (ankh != null && GamesInProgress.gameExists(GamesInProgress.curSlot)) {
-				add(new WndResurrect(ankh));
-			} else {
-				gameOver();
-			}
+		}
+
+		if (!Game.platform.isSpectatorMode()) {
+			Game.platform.onGameTurnReady();
 		}
 
 	}
@@ -790,8 +813,10 @@ public class GameScene extends PixelScene {
 		Emitter.freezeEmitters = false;
 		
 		scene = null;
-		Badges.saveGlobal();
-		Journal.saveGlobal();
+		if (!Game.platform.isSpectatorMode()) {
+			Badges.saveGlobal();
+			Journal.saveGlobal();
+		}
 		
 		super.destroy();
 	}
@@ -827,6 +852,7 @@ public class GameScene extends PixelScene {
 	
 	@Override
 	public synchronized void onPause() {
+		if (Game.platform.isSpectatorMode()) return;
 		try {
 			if (!Dungeon.hero.ready) waitForActorThread(500, false);
 			Dungeon.saveAll();
@@ -882,7 +908,7 @@ public class GameScene extends PixelScene {
 			waterOfs = water.offsetY(); //re-assign to account for auto adjust
 		}
 
-		if (!Actor.processing() && Dungeon.hero.isAlive()) {
+		if (!Game.platform.isSpectatorMode() && !Actor.processing() && Dungeon.hero.isAlive()) {
 			if (Game.platform.isSingleThreaded()) {
 				if (notifyDelay <= 0f) {
 					notifyDelay = Math.max(0f, notifyDelay + 1/60f);
@@ -940,7 +966,7 @@ public class GameScene extends PixelScene {
 
 		}
 
-		cellSelector.enable(Dungeon.hero.ready);
+		cellSelector.enable(Dungeon.hero.ready || Game.platform.isSpectatorMode());
 
 		if (!toDestroy.isEmpty()) {
 			for (Gizmo g : toDestroy) {
@@ -1084,6 +1110,9 @@ public class GameScene extends PixelScene {
 		sprite.visible = sprite.visibleOutOfFFOV || Dungeon.level.heroFOV[mob.pos];
 		mobs.add( sprite );
 		sprite.link( mob );
+		if (Game.platform.isSpectatorMode()) {
+			spectatorMobSprites.put(mob.id(), sprite);
+		}
 		sortMobSprites();
 	}
 
@@ -1623,7 +1652,7 @@ public class GameScene extends PixelScene {
 			cellSelector.listener.onSelect(null);
 		}
 		cellSelector.listener = listener;
-		cellSelector.enabled = Dungeon.hero.ready;
+		cellSelector.enabled = Dungeon.hero.ready || Game.platform.isSpectatorMode();
 		if (scene != null) {
 			scene.prompt(listener.prompt());
 		}
@@ -1718,6 +1747,147 @@ public class GameScene extends PixelScene {
 			tagDisappeared = false;
 			updateTags = true;
 		}
+		if (!Game.platform.isSpectatorMode()) {
+			Game.platform.onGameTurnReady();
+		}
+	}
+
+	public static CharSprite findSpriteByActorId(int actorId) {
+		if (scene == null) return null;
+		if (Dungeon.hero != null && Dungeon.hero.id() == actorId) {
+			return scene.hero;
+		}
+		if (Dungeon.level != null) {
+			for (Mob mob : Dungeon.level.mobs) {
+				if (mob.id() == actorId && mob.sprite != null) {
+					return mob.sprite;
+				}
+			}
+		}
+		return null;
+	}
+
+	public static synchronized void applySpectatorMicroUpdate(boolean followHero) {
+		if (scene == null || Dungeon.hero == null || Dungeon.level == null) return;
+
+		Level lvl = Dungeon.level;
+		lvl.updateFieldOfView(Dungeon.hero, lvl.heroFOV);
+
+		int w = lvl.width();
+		int h = lvl.height();
+		int x = Dungeon.hero.pos % w;
+		int y = Dungeon.hero.pos / w;
+		int dist = Math.max(Dungeon.hero.viewDistance, 8) + 1;
+		int l = Math.max(0, x - dist);
+		int r = Math.min(x + dist, w - 1);
+		int t = Math.max(0, y - dist);
+		int b = Math.min(y + dist, h - 1);
+		int width = r - l + 1;
+		int pos = l + t * w;
+		for (int i = t; i <= b; i++) {
+			BArray.or(lvl.visited, lvl.heroFOV, pos, width, lvl.visited);
+			pos += w;
+		}
+		for (int n : PathFinder.NEIGHBOURS9) {
+			int cell = Dungeon.hero.pos + n;
+			if (cell >= 0 && cell < lvl.length()) {
+				lvl.visited[cell] = true;
+			}
+		}
+
+		for (Mob mob : lvl.mobs) {
+			if (mob.sprite != null) {
+				mob.sprite.visible = mob.sprite.visibleOutOfFFOV || lvl.heroFOV[mob.pos];
+			}
+		}
+
+		if (scene.fog != null) {
+			GameScene.updateFog(l, t, width, b - t + 1);
+		}
+		if (followHero && scene.hero != null) {
+			Camera.main.panTo(scene.hero.destinationCenter(), 6f);
+		}
+	}
+
+	public static synchronized void syncSpectatorStateInPlace(boolean followHero) {
+		if (scene == null || Dungeon.hero == null || Dungeon.level == null) return;
+
+		scene.tiles.map(Dungeon.level.map, Dungeon.level.width());
+		scene.tiles.updateMap();
+		scene.visualGrid.map(Dungeon.level.map, Dungeon.level.width());
+		scene.visualGrid.updateMap();
+		scene.occlusion.map(Dungeon.level.map, Dungeon.level.width());
+		scene.occlusion.updateMap();
+		scene.terrainFeatures.rebind(Dungeon.level.plants, Dungeon.level.traps);
+		scene.raisedTerrain.map(Dungeon.level.map, Dungeon.level.width());
+		scene.raisedTerrain.updateMap();
+		scene.walls.map(Dungeon.level.map, Dungeon.level.width());
+		scene.walls.updateMap();
+		scene.wallBlocking.updateMap();
+
+		scene.heaps.clear();
+		for (Heap heap : Dungeon.level.heaps.valueList()) {
+			heap.sprite = null;
+			scene.addHeapSprite(heap);
+		}
+
+		scene.gases.clear();
+		for (Blob blob : Dungeon.level.blobs.values()) {
+			blob.emitter = null;
+			scene.addBlobSprite(blob);
+		}
+
+		// Preserve live hero & mob sprites by actor.id() so in-flight animations never blink or snap!
+		java.util.HashMap<Integer, CharSprite> existingMobs = new java.util.HashMap<>(scene.spectatorMobSprites);
+		scene.spectatorMobSprites.clear();
+
+		if (scene.hero != null && scene.hero.alive) {
+			scene.hero.rebindSpectator(Dungeon.hero);
+			scene.hero.updateArmor();
+			if (!Dungeon.hero.isAlive()) {
+				scene.hero.die();
+			}
+		} else {
+			if (scene.hero != null) scene.hero.killAndErase();
+			scene.hero = new HeroSprite();
+			scene.hero.place(Dungeon.hero.pos);
+			scene.hero.updateArmor();
+			scene.mobs.add(scene.hero);
+		}
+
+		Dungeon.level.updateFieldOfView(Dungeon.hero, Dungeon.level.heroFOV);
+
+		for (Mob mob : Dungeon.level.mobs) {
+			CharSprite prev = existingMobs.remove(mob.id());
+			if (prev != null && prev.alive && prev.getClass() == mob.spriteClass) {
+				prev.rebindSpectator(mob);
+				prev.visible = prev.visibleOutOfFFOV || Dungeon.level.heroFOV[mob.pos];
+				scene.spectatorMobSprites.put(mob.id(), prev);
+			} else {
+				if (prev != null) prev.killAndErase();
+				mob.sprite = null;
+				scene.addMobSprite(mob);
+			}
+		}
+
+		for (CharSprite dead : existingMobs.values()) {
+			if (dead != null) dead.killAndErase();
+		}
+		sortMobSprites();
+
+		scene.fog.updateFog();
+
+		BuffIndicator.rebindHero(Dungeon.hero);
+		QuickSlotButton.refresh();
+		InventoryPane.refresh();
+		if (scene.attack != null) scene.attack.visible = scene.attack.active = false;
+		if (scene.loot != null) scene.loot.visible = scene.loot.active = false;
+		if (scene.action != null) scene.action.visible = scene.action.active = false;
+		if (scene.resume != null) scene.resume.visible = scene.resume.active = false;
+
+		if (followHero && scene.hero != null) {
+			Camera.main.panTo(scene.hero.destinationCenter(), 5f);
+		}
 	}
 	
 	public static void checkKeyHold(){
@@ -1809,11 +1979,11 @@ public class GameScene extends PixelScene {
 		} else if ( o instanceof Plant ){
 			GameScene.show( new WndInfoPlant((Plant) o) );
 			//plants can be harmful to trample, so let the player ID just by examine
-			Bestiary.setSeen(o.getClass());
+			if (!Game.platform.isSpectatorMode()) Bestiary.setSeen(o.getClass());
 		} else if ( o instanceof Trap ){
 			GameScene.show( new WndInfoTrap((Trap) o));
 			//traps are often harmful to trigger, so let the player ID just by examine
-			Bestiary.setSeen(o.getClass());
+			if (!Game.platform.isSpectatorMode()) Bestiary.setSeen(o.getClass());
 		} else {
 			GameScene.show( new WndMessage( Messages.get(GameScene.class, "dont_know") ) ) ;
 		}
@@ -1823,6 +1993,10 @@ public class GameScene extends PixelScene {
 	private static final CellSelector.Listener defaultCellListener = new CellSelector.Listener() {
 		@Override
 		public void onSelect( Integer cell ) {
+			if (Game.platform.isSpectatorMode()) {
+				examineCell(cell);
+				return;
+			}
 			if (Dungeon.hero.handle( cell )) {
 				Dungeon.hero.next();
 			}
@@ -1830,6 +2004,10 @@ public class GameScene extends PixelScene {
 
 		@Override
 		public void onRightClick(Integer cell) {
+			if (Game.platform.isSpectatorMode()) {
+				examineCell(cell);
+				return;
+			}
 			if (cell == null
 					|| cell < 0
 					|| cell > Dungeon.level.length()

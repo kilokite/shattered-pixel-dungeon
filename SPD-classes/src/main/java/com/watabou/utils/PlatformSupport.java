@@ -297,4 +297,17 @@ public abstract class PlatformSupport {
 		//no-op by default
 	}
 
+	// Live Spectate hooks (no-op by default on non-web platforms)
+	public boolean isSpectatorMode(){
+		return false;
+	}
+
+	public void onGameTurnReady(){
+		//no-op by default
+	}
+
+	public void onCharVisualEvent(String type, int actorId, int fromCell, int toCell, int color, int icon, String text){
+		//no-op by default
+	}
+
 }

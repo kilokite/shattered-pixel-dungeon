@@ -409,6 +409,13 @@ public class BuffIndicator extends Component {
 		}
 	}
 
+	public static void rebindHero( Char hero ) {
+		if (heroInstance != null && hero != null) {
+			heroInstance.ch = hero;
+			heroInstance.needsRefresh = true;
+		}
+	}
+
 	public static void refreshBoss(){
 		if (bossInstance != null) {
 			bossInstance.needsRefresh = true;
