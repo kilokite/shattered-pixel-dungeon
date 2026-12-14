@@ -356,6 +356,12 @@ afterEvaluate {
         if (tasks.findByName('gdx_teavm_web_wasm_build') != null) dependsOn tasks.named('gdx_teavm_web_wasm_build')
 
         def outDir = layout.buildDirectory.dir('dist/unified')
+        inputs.dir(layout.buildDirectory.dir('dist/js/webapp')).optional()
+        inputs.dir(layout.buildDirectory.dir('dist/wasm/webapp')).optional()
+        inputs.dir(packedAssetsDir)
+        inputs.dir(file('src/main/webapp'))
+        inputs.dir(file('cloud-api'))
+        inputs.dir(file('live-api'))
         outputs.dir(outDir)
 
         doLast {
@@ -391,11 +397,16 @@ afterEvaluate {
                 from file('src/main/webapp')
                 into dest
             }
-            // Copy PHP Cloud Save API backend into dist/unified/api/cloud/
+            // Copy PHP Cloud Save & Live Spectate API backends into dist/unified/api/
             copy {
                 from file('cloud-api')
                 exclude 'storage/**'
                 into new File(dest, 'api/cloud')
+            }
+            copy {
+                from file('live-api')
+                exclude 'storage/**'
+                into new File(dest, 'api/live')
             }
             copy {
                 from project(':desktop').file('src/main/assets/icons/icon_256.png')

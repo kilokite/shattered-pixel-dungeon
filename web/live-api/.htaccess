@@ -1,0 +1,9 @@
+# Protect config and runtime room storage from direct HTTP access
+<Files "config.php">
+    Require all denied
+</Files>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^storage(/|$) - [F,L]
+</IfModule>

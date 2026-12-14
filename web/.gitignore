@@ -1,2 +1,3 @@
-# Runtime cloud save storage (never commit user saves)
+# Runtime cloud save & live spectate storage (never commit user data)
 cloud-api/storage/
+live-api/storage/

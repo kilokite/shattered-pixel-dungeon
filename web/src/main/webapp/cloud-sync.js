@@ -739,7 +739,7 @@
             #shpd-cloud-btn {
                 position: fixed;
                 top: 6px;
-                left: 50%;
+                left: calc(50% - 18px);
                 transform: translateX(-50%);
                 z-index: 900;
                 width: 28px;

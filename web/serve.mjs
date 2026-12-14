@@ -4,6 +4,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { attachLiveWsServer } from './live-server/live-hub.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootArg = process.argv[2];
@@ -276,6 +277,250 @@ async function handleDevCloudApi(req, res, parsedUrl) {
   respondJson(res, 404, { ok: false, error: 'unknown_action' });
 }
 
+// ==================== Local Dev Live Spectate Relay (/api/live/index.php) ====================
+
+const liveRooms = new Map(); // roomId -> { roomId, tokenHash, seq, ended, updatedAt, summary, recentFrames, snapshot, viewers: Map<vid, ts>, waiters: Set<fn> }
+const LIVE_PEPPER = 'local-dev-live-pepper';
+const LIVE_VIEWER_TTL_MS = 25000;
+const LIVE_MAX_HISTORY = 12;
+
+function normalizeRoomId(raw) {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.trim().toUpperCase().replace(/[\s\-_]+/g, '');
+  if (!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(clean)) return null;
+  return `${clean.slice(0, 4)}-${clean.slice(4, 8)}`;
+}
+
+function generateRoomId() {
+  const bytes = crypto.randomBytes(8);
+  let chars = '';
+  for (let i = 0; i < 8; i++) chars += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  return `${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
+}
+
+function hashLiveToken(roomId, token) {
+  return crypto.createHash('sha256').update(`${LIVE_PEPPER}|${roomId}|${token}`).digest('hex');
+}
+
+function countLiveViewers(room, vid) {
+  const now = Date.now();
+  for (const [k, ts] of room.viewers.entries()) {
+    if (now - ts > LIVE_VIEWER_TTL_MS) room.viewers.delete(k);
+  }
+  if (vid) room.viewers.set(vid, now);
+  return room.viewers.size;
+}
+
+function wakeLiveWaiters(room) {
+  for (const fn of room.waiters) {
+    try { fn(); } catch {}
+  }
+  room.waiters.clear();
+}
+
+function respondLiveJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Content-Encoding, X-Live-Token',
+  });
+  res.end(body);
+}
+
+async function handleDevLiveApi(req, res, parsedUrl) {
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Content-Encoding, X-Live-Token',
+    });
+    res.end();
+    return;
+  }
+
+  if (process.env.LIVE_PHP_URL) {
+    try {
+      const target = new URL(parsedUrl.search, process.env.LIVE_PHP_URL);
+      const rawBody = req.method === 'POST' ? await readReqBody(req) : undefined;
+      const proxyRes = await fetch(target, {
+        method: req.method,
+        headers: {
+          ...(req.headers['content-type'] ? { 'Content-Type': req.headers['content-type'] } : {}),
+          ...(req.headers['x-live-token'] ? { 'X-Live-Token': req.headers['x-live-token'] } : {}),
+        },
+        body: rawBody,
+      });
+      const text = await proxyRes.text();
+      res.writeHead(proxyRes.status, {
+        'Content-Type': proxyRes.headers.get('content-type') || 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(text);
+    } catch (e) {
+      respondLiveJson(res, 502, { ok: false, error: 'proxy_failed', message: String(e.message || e) });
+    }
+    return;
+  }
+
+  const action = (parsedUrl.searchParams.get('action') || '').toLowerCase();
+
+  if (action === '' || action === 'health') {
+    return respondLiveJson(res, 200, { ok: true, service: 'shpd-live-spectate-dev', mode: 'node-dev', time: Date.now() });
+  }
+
+  if (action === 'create') {
+    if (req.method !== 'POST') return respondLiveJson(res, 405, { ok: false, error: 'method_not_allowed' });
+    let body = {};
+    try {
+      const buf = await readReqBody(req);
+      body = buf.length ? JSON.parse(buf.toString('utf8')) : {};
+    } catch (e) {
+      return respondLiveJson(res, e.status || 400, { ok: false, error: 'invalid_json' });
+    }
+    const roomId = generateRoomId();
+    const token = crypto.randomBytes(16).toString('hex');
+    const nowMs = Date.now();
+    const hasSnap = !!(body.snapshot && body.snapshot.game && body.snapshot.level);
+    const room = {
+      roomId,
+      tokenHash: hashLiveToken(roomId, token),
+      createdAt: nowMs,
+      updatedAt: nowMs,
+      seq: hasSnap ? 1 : 0,
+      ended: false,
+      summary: body.summary || {},
+      recentFrames: hasSnap ? [{ seq: 1, events: body.events || [], logs: body.logs || [] }] : [],
+      snapshot: hasSnap ? { game: String(body.snapshot.game), level: String(body.snapshot.level) } : null,
+      viewers: new Map(),
+      waiters: new Set(),
+    };
+    liveRooms.set(roomId, room);
+    return respondLiveJson(res, 200, { ok: true, roomId, token, seq: room.seq, createdAt: nowMs });
+  }
+
+  const roomId = normalizeRoomId(parsedUrl.searchParams.get('room') || '');
+  if (!roomId) return respondLiveJson(res, 400, { ok: false, error: 'invalid_room' });
+  const room = liveRooms.get(roomId);
+
+  if (action === 'push') {
+    if (req.method !== 'POST') return respondLiveJson(res, 405, { ok: false, error: 'method_not_allowed' });
+    if (!room) return respondLiveJson(res, 404, { ok: false, error: 'room_not_found' });
+    const tok = String(req.headers['x-live-token'] || '').trim();
+    if (!tok) return respondLiveJson(res, 401, { ok: false, error: 'missing_token' });
+    if (hashLiveToken(roomId, tok) !== room.tokenHash) return respondLiveJson(res, 403, { ok: false, error: 'forbidden' });
+
+    let body = {};
+    try {
+      const buf = await readReqBody(req);
+      body = buf.length ? JSON.parse(buf.toString('utf8')) : {};
+    } catch (e) {
+      return respondLiveJson(res, e.status || 400, { ok: false, error: 'invalid_json' });
+    }
+    if (!body.snapshot || !body.snapshot.game || !body.snapshot.level) {
+      return respondLiveJson(res, 400, { ok: false, error: 'invalid_snapshot' });
+    }
+
+    room.seq += 1;
+    room.updatedAt = Date.now();
+    room.ended = Boolean(body.ended);
+    room.summary = body.summary || {};
+    room.snapshot = { game: String(body.snapshot.game), level: String(body.snapshot.level) };
+    room.recentFrames.push({
+      seq: room.seq,
+      depth: Number(room.summary.depth || 1),
+      branch: Number(room.summary.branch || 0),
+      events: Array.isArray(body.events) ? body.events.slice(0, 64) : [],
+      logs: Array.isArray(body.logs) ? body.logs.slice(0, 32) : [],
+    });
+    if (room.recentFrames.length > LIVE_MAX_HISTORY) {
+      room.recentFrames = room.recentFrames.slice(-LIVE_MAX_HISTORY);
+    }
+
+    const viewers = countLiveViewers(room, '');
+    wakeLiveWaiters(room);
+    return respondLiveJson(res, 200, { ok: true, seq: room.seq, viewers, updatedAt: room.updatedAt });
+  }
+
+  if (action === 'poll') {
+    if (req.method !== 'GET') return respondLiveJson(res, 405, { ok: false, error: 'method_not_allowed' });
+    if (!room) return respondLiveJson(res, 404, { ok: false, error: 'room_not_found' });
+
+    const since = Math.max(0, Number(parsedUrl.searchParams.get('since') || 0));
+    const vid = String(parsedUrl.searchParams.get('vid') || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 32);
+    const waitSec = Math.min(8, Math.max(0, Number(parsedUrl.searchParams.get('wait') || 4)));
+
+    const sendPollResponse = () => {
+      const viewers = countLiveViewers(room, vid);
+      if (room.seq <= since) {
+        return respondLiveJson(res, 200, {
+          ok: true,
+          changed: false,
+          roomId,
+          seq: room.seq,
+          ended: room.ended,
+          updatedAt: room.updatedAt,
+          viewers,
+          summary: room.summary,
+        });
+      }
+      const frames = room.recentFrames.filter((fr) => fr.seq > since);
+      return respondLiveJson(res, 200, {
+        ok: true,
+        changed: true,
+        roomId,
+        seq: room.seq,
+        ended: room.ended,
+        updatedAt: room.updatedAt,
+        viewers,
+        summary: room.summary,
+        frames,
+        snapshot: room.snapshot,
+      });
+    };
+
+    countLiveViewers(room, vid);
+    if (room.seq > since || room.ended || waitSec <= 0) {
+      return sendPollResponse();
+    }
+
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      room.waiters.delete(finish);
+      if (!res.writableEnded) sendPollResponse();
+    };
+    const timer = setTimeout(finish, waitSec * 1000);
+    room.waiters.add(finish);
+    req.on('close', () => {
+      done = true;
+      clearTimeout(timer);
+      room.waiters.delete(finish);
+    });
+    return;
+  }
+
+  if (action === 'close') {
+    if (req.method !== 'POST') return respondLiveJson(res, 405, { ok: false, error: 'method_not_allowed' });
+    if (!room) return respondLiveJson(res, 200, { ok: true, closed: true });
+    const tok = String(req.headers['x-live-token'] || '').trim();
+    if (!tok) return respondLiveJson(res, 401, { ok: false, error: 'missing_token' });
+    if (hashLiveToken(roomId, tok) !== room.tokenHash) return respondLiveJson(res, 403, { ok: false, error: 'forbidden' });
+
+    room.ended = true;
+    room.seq += 1;
+    room.updatedAt = Date.now();
+    wakeLiveWaiters(room);
+    return respondLiveJson(res, 200, { ok: true, closed: true, seq: room.seq });
+  }
+
+  respondLiveJson(res, 404, { ok: false, error: 'unknown_action' });
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
@@ -302,6 +547,20 @@ const server = http.createServer((req, res) => {
 
   if (urlPath === '/api/cloud' || urlPath === '/api/cloud/' || urlPath === '/api/cloud/index.php') {
     handleDevCloudApi(req, res, parsedUrl);
+    return;
+  }
+  if (urlPath === '/api/live' || urlPath === '/api/live/' || urlPath === '/api/live/index.php') {
+    handleDevLiveApi(req, res, parsedUrl);
+    return;
+  }
+  if (urlPath === '/ws/live/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ ok: true, service: 'shpd-live-ws-dev', ...liveWsHub.getStats(), time: Date.now() }));
+    return;
+  }
+  if (urlPath === '/ws/live/rooms') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ ok: true, rooms: liveWsHub.getPublicRooms(), time: Date.now() }));
     return;
   }
 
@@ -375,6 +634,8 @@ const server = http.createServer((req, res) => {
   });
 });
 
+const liveWsHub = attachLiveWsServer(server, { path: '/ws/live' });
+
 server.listen(port, '127.0.0.1', () => {
   console.log(`Serving Shattered Pixel Dungeon Web from ${distDir}`);
   console.log(`Open: http://127.0.0.1:${port}/`);
@@ -383,4 +644,5 @@ server.listen(port, '127.0.0.1', () => {
   } else {
     console.log(`Cloud Save API dev handler active at http://127.0.0.1:${port}/api/cloud/index.php`);
   }
+  console.log(`Live Spectate WebSocket active at ws://127.0.0.1:${port}/ws/live`);
 });

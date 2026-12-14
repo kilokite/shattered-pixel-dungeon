@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shpd-web-4.0.3-v2';
+const CACHE_NAME = 'shpd-web-4.0.3-v5';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -20,8 +20,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Cloud Save PHP API must always bypass Service Worker cache
-  if (url.pathname.includes('/api/cloud') || url.pathname.endsWith('.php')) return;
+  // Cloud Save & Live Spectate APIs must always bypass Service Worker cache
+  if (url.pathname.includes('/api/cloud') || url.pathname.includes('/api/live') || url.pathname.includes('/ws/live') || url.pathname.endsWith('.php')) return;
 
   // On localhost/127.0.0.1 use network-first so dev rebuilds are always fresh
   const isLocalDev = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
@@ -32,13 +32,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // In production: cache-first for immutable assets/wasm/js/scripts, network-first for HTML
+  // In production: cache-first for heavy immutable assets/wasm/app.js, network-first for HTML & small glue scripts
+  const isGlueScript =
+    url.pathname.endsWith('/cloud-sync.js') ||
+    url.pathname.endsWith('/live-spectate.js');
   const isAssetOrCode =
-    url.pathname.includes('/assets/') ||
-    url.pathname.includes('/scripts/') ||
-    url.pathname.endsWith('.wasm') ||
-    url.pathname.endsWith('.js') ||
-    url.pathname.endsWith('.png');
+    !isGlueScript && (
+      url.pathname.includes('/assets/') ||
+      url.pathname.includes('/scripts/') ||
+      url.pathname.endsWith('.wasm') ||
+      url.pathname.endsWith('.js') ||
+      url.pathname.endsWith('.png')
+    );
 
   if (isAssetOrCode) {
     event.respondWith(

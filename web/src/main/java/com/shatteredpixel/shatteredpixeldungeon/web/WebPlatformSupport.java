@@ -227,6 +227,23 @@ public class WebPlatformSupport extends PlatformSupport {
         WebAssetManager.fetchAndUnpack("assets/splashes-pack.bin", null);
     }
 
+    // ==================== Live Spectate Hooks ====================
+
+    @Override
+    public boolean isSpectatorMode() {
+        return WebLiveBridge.isSpectatorMode();
+    }
+
+    @Override
+    public void onGameTurnReady() {
+        WebLiveBridge.onGameTurnReady();
+    }
+
+    @Override
+    public void onCharVisualEvent(String type, int actorId, int fromCell, int toCell, int color, int icon, String text) {
+        WebLiveBridge.onCharVisualEvent(type, actorId, fromCell, toCell, color, icon, text);
+    }
+
     // ==================== Browser JS Helpers ====================
 
     @JSBody(script = "return !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);")

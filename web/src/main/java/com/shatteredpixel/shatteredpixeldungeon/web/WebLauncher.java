@@ -55,7 +55,14 @@ public class WebLauncher {
             public void create() {
                 // Skip gdx-teavm's 60-frame startup wait so TitleScene renders on frame 1!
                 WebFastBootHelper.skipStartupFrameDelay();
+                WebLiveBridge.init();
                 super.create();
+            }
+
+            @Override
+            protected void update() {
+                super.update();
+                WebLiveBridge.tick();
             }
         };
 
